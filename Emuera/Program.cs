@@ -203,10 +203,16 @@ static partial class Program
 		if (Directory.Exists(FontDir))
 		{
 			foreach (string fontFile in Directory.GetFiles(FontDir, "*.ttf", SearchOption.AllDirectories))
+			{
 				GlobalStatic.Pfc.AddFontFile(fontFile);
+				PrivateFontRegistry.AddFontFile(fontFile);
+			}
 
 			foreach (string fontFile in Directory.GetFiles(FontDir, "*.otf", SearchOption.AllDirectories))
+			{
 				GlobalStatic.Pfc.AddFontFile(fontFile);
+				PrivateFontRegistry.AddFontFile(fontFile);
+			}
 		}
 		#endregion
 
