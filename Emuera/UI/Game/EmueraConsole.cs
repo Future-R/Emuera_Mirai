@@ -2318,6 +2318,46 @@ internal sealed partial class EmueraConsole : IDisposable
 	#region EM_私家版_描画拡張
 	int[] dummy = [0];
 	#endregion
+
+	private void TestRegularLineHit(int lineIndex, int pointX, int pointY, int bottomLineNo, bool canSelect,
+		ref ConsoleButtonString pointing, ref bool firstPointngSelected, ref int curLineY)
+	{
+		if (lineIndex < 0 || lineIndex >= displayLineList.Count)
+			return;
+
+		ConsoleDisplayLine curLine = displayLineList[lineIndex];
+		int lineScreenY = window.MainPicBox.Height - Config.LineHeight * (bottomLineNo - lineIndex + 1);
+		int relPointY = pointY - lineScreenY;
+
+		for (int b = 0; b < curLine.Buttons.Length; b++)
+		{
+			ConsoleButtonString button = curLine.Buttons[curLine.Buttons.Length - b - 1];
+			if (button == null || button.StrArray == null)
+				continue;
+			if (button.PointX > pointX || button.PointX + button.Width < pointX)
+				continue;
+
+			foreach (AConsoleDisplayNode part in button.StrArray)
+			{
+				if (part == null || part is ConsoleDivPart)
+					continue;
+				if ((part.PointX <= pointX) && (part.PointX + part.Width >= pointX)
+					&& (relPointY >= part.Top) && (relPointY <= part.Bottom))
+				{
+					curLineY = lineScreenY;
+					if (!firstPointngSelected)
+						pointing = button;
+					if (!button.IsButton)
+						continue;
+					if (!canSelect)
+						return;
+					pointingStrings.Add(button);
+					firstPointngSelected = true;
+					return;
+				}
+			}
+		}
+	}
 	/// <summary>
 	/// マウス位置をボタンの選択状態に反映させる
 	/// </summary>
@@ -2392,7 +2432,6 @@ internal sealed partial class EmueraConsole : IDisposable
 		//	goto end;
 		int pointX = point.X;
 		int pointY = point.Y;
-		ConsoleDisplayLine curLine;
 
 		int bottomLineNo = window.ScrollBar.Value - 1;
 		if (displayLineList.Count - 1 < bottomLineNo)
@@ -2400,7 +2439,8 @@ internal sealed partial class EmueraConsole : IDisposable
 		int topLineNo = bottomLineNo - (window.MainPicBox.Height / Config.LineHeight);
 		if (topLineNo < 0)
 			topLineNo = 0;
-		int relPointY = pointY - window.MainPicBox.Height;
+		int topLineScreenY = window.MainPicBox.Height - Config.LineHeight * (bottomLineNo - topLineNo + 1);
+		int relPointY = pointY - topLineScreenY;
 		//下から上へ探索し発見次第打ち切り
 		#region EM_私家版_描画拡張
 		EnsureEscapedPartsCache(topLineNo, bottomLineNo);
@@ -2415,54 +2455,10 @@ internal sealed partial class EmueraConsole : IDisposable
 			{
 				depth = 0;
 				zeroTested = true;
-				// 普通のパーツのヒットテスト
-				for (int i = bottomLineNo; i >= topLineNo; i--)
-				{
-					relPointY += Config.LineHeight;
-					curLine = displayLineList[i];
-
-					for (int b = 0; b < curLine.Buttons.Length; b++)
-					{
-						ConsoleButtonString button = curLine.Buttons[curLine.Buttons.Length - b - 1];
-						if (button == null || button.StrArray == null)
-							continue;
-						if ((button.PointX <= pointX) && (button.PointX + button.Width >= pointX))
-						{
-							//if (relPointY >= 0 && relPointY <= Config.Config.FontSize)
-							//{
-							//	pointing = button;
-							//	if(pointing.IsButton)
-							//		goto breakfor;
-							//}
-							foreach (AConsoleDisplayNode part in button.StrArray)
-							{
-								if (part == null || part is ConsoleDivPart)
-									continue;
-								if ((part.PointX <= pointX) && (part.PointX + part.Width >= pointX)
-									&& (relPointY >= part.Top) && (relPointY <= part.Bottom))
-								{
-									curLineY = window.MainPicBox.Height - Config.LineHeight * (bottomLineNo - i + 1);
-									if (!firstPointngSelected)
-										pointing = button;
-									if (button.IsButton)
-									{
-										if (!canSelect)
-										{
-											goto breakfor;
-										}
-										pointingStrings.Add(button);
-										firstPointngSelected = true;
-										break; //退出button.StrArray的for循环
-									}
-								}
-							}
-						}
-					}
-					if (firstPointngSelected && bottomLineNo - i > 100)
-					{
-						break;
-					}
-				}
+				int visibleOffsetFromBottom = (window.MainPicBox.Height - 1 - pointY) / Config.LineHeight;
+				int candidateLineNo = bottomLineNo - visibleOffsetFromBottom;
+				if (candidateLineNo >= topLineNo && candidateLineNo <= bottomLineNo)
+					TestRegularLineHit(candidateLineNo, pointX, pointY, bottomLineNo, canSelect, ref pointing, ref firstPointngSelected, ref curLineY);
 			}
 			if (eidx < edepth.Length && edepth[eidx] == depth)
 			{
