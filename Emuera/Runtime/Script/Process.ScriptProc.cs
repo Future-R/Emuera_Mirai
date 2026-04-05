@@ -81,6 +81,8 @@ internal sealed partial class Process
 				else
 					throw new CodeEE(line.ErrMes);
 			}
+			if ((state.lineCount & 0xFF) == 0)
+				console.PumpPaintIfNeeded();
 			//現在そんなものはない
 			//else
 			//	throw new ExeEE("定義されていない種類の行です");

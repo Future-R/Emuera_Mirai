@@ -96,6 +96,9 @@ namespace MinorShift.Emuera.Forms
 			textBoxState = TextBoxState.Unchanged;
 			vScrollBar.ValueChanged += new EventHandler(textBoxHandleScrollValueChanged);
 			#endregion
+
+			mouseMoveThrottleTimer.Interval = Config.FPS > 0 ? Math.Max(1, Math.Min(4, 1000 / Config.FPS)) : 4;
+			mouseMoveThrottleTimer.Tick += mouseMoveThrottleTimer_Tick;
 		}
 		private ToolStripMenuItem[] macroMenuItems = new ToolStripMenuItem[KeyMacro.MaxFkey];
 		//private System.Diagnostics.FileVersionInfo emueraVer = System.Diagnostics.FileVersionInfo.GetVersionInfo(System.Reflection.Assembly.GetExecutingAssembly().Location);
@@ -104,6 +107,9 @@ namespace MinorShift.Emuera.Forms
 		public RichTextBox TextBox { get { return richTextBox1; } }
 		public ToolTip ToolTip { get { return toolTipButton; } }
 		private EmueraConsole console;
+		private readonly Timer mouseMoveThrottleTimer = new();
+		private Point pendingMouseMoveLocation;
+		private bool hasPendingMouseMove;
 
 		#region EM_私家版_Icon指定機能
 		public void SetupIcon(Icon icon)
@@ -568,7 +574,35 @@ namespace MinorShift.Emuera.Forms
 				return;
 			if (console == null)
 				return;
-			if (console.MoveMouse(e.Location))
+
+			pendingMouseMoveLocation = e.Location;
+			hasPendingMouseMove = true;
+
+			// Keep the first hover update snappy, then coalesce the rest to the timer cadence.
+			if (!mouseMoveThrottleTimer.Enabled)
+			{
+				processPendingMouseMove();
+				mouseMoveThrottleTimer.Start();
+			}
+		}
+		private void mouseMoveThrottleTimer_Tick(object? sender, EventArgs e)
+		{
+			if (!hasPendingMouseMove)
+			{
+				mouseMoveThrottleTimer.Stop();
+				return;
+			}
+			processPendingMouseMove();
+		}
+		private void processPendingMouseMove()
+		{
+			if (!hasPendingMouseMove || !Config.UseMouse || console == null)
+				return;
+
+			var location = pendingMouseMoveLocation;
+			hasPendingMouseMove = false;
+
+			if (console.MoveMouse(location))
 				console.RefreshStrings(true);
 		}
 		#region EE_AnchorのCB機能移植
@@ -593,6 +627,11 @@ namespace MinorShift.Emuera.Forms
 				return;
 			if (console == null || console.IsInProcess)
 				return;
+
+			pendingMouseMoveLocation = e.Location;
+			hasPendingMouseMove = true;
+			processPendingMouseMove();
+
 			if (console.IsWaitingPrimitive)
 			//			if (console.IsWaitingPrimitiveMouse)
 			{
@@ -861,6 +900,8 @@ namespace MinorShift.Emuera.Forms
 
 		private void mainPicBox_MouseLeave(object sender, EventArgs e)
 		{
+			mouseMoveThrottleTimer.Stop();
+			hasPendingMouseMove = false;
 			if (Config.UseMouse)
 				console.LeaveMouse();
 		}

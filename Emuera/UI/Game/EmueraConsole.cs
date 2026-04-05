@@ -82,6 +82,16 @@ internal sealed partial class EmueraConsole : IDisposable
 	public ConsoleButtonString[] bitmapCacheArray = new ConsoleButtonString[bitmapCacheArrayCap];
 	public nint bitmapCacheArrayIndex = 0;
 	public bool bitmapCacheEnabledForNextLine;
+	private int pendingPaintInvalidation;
+	private int[] escapedDepthsAsc = [];
+	private int[] escapedDepthsDesc = [];
+	private Point lastMoveMousePoint;
+	private int lastMoveMouseScrollValue = int.MinValue;
+	private int lastMoveMouseLineNo = int.MinValue;
+	private int lastMoveMouseGeneration = int.MinValue;
+	private ConsoleState lastMoveMouseState = (ConsoleState)(-1);
+	private long lastMoveMouseInputId = -1;
+	private bool hasLastMoveMousePoint;
 
 	public EmueraConsole(MainWindow parent)
 	{
@@ -100,7 +110,7 @@ internal sealed partial class EmueraConsole : IDisposable
 
 		genericTimer = new();
 		genericTimer.Elapsed += tickTimer;
-		genericTimer.Interval = 10;
+		genericTimer.Interval = 1;
 		genericTimer.Enabled = false;
 		CBG_Clear();//文字列描画用ダミー追加
 
@@ -621,9 +631,28 @@ internal sealed partial class EmueraConsole : IDisposable
 		RefreshStrings(true);
 		state = ConsoleState.Sleep;
 		process.UpdateCheckInfiniteLoopState();
-		Application.DoEvents();
 		if (time > 0)
-			System.Threading.Thread.Sleep(time);
+		{
+			var stopwatch = Stopwatch.StartNew();
+			while (true)
+			{
+				Application.DoEvents();
+				if (!Enabled || state != ConsoleState.Sleep)
+					return;
+
+				var remainingMs = time - stopwatch.ElapsedMilliseconds;
+				if (remainingMs <= 0)
+					break;
+				if (remainingMs > 4)
+					System.Threading.Thread.Sleep(1);
+				else
+					System.Threading.Thread.SpinWait(128);
+			}
+		}
+		else
+		{
+			Application.DoEvents();
+		}
 		////DoEvents()の間にウインドウが閉じられたらおしまい。
 		//if (!Enabled || state != ConsoleState.Sleep)
 		//{
@@ -751,7 +780,7 @@ internal sealed partial class EmueraConsole : IDisposable
 		{
 			return;
 		}
-		window.Refresh();//OnPaint発行
+		RequestConsolePaint();
 	}
 
 	/// <summary>
@@ -777,7 +806,7 @@ internal sealed partial class EmueraConsole : IDisposable
 	readonly Stopwatch _genericTimerStopwatch = new();//現在のタイマーを開始した時のミリ秒数（WinmmTimer.TickCount基準）
 	long timer_endTime;//現在のタイマーを終了する時のTickCountミリ秒数
 	bool isTimeout;
-	long timeDisplayCount;
+	long lastDisplayedRemainingDs = -1;
 	bool inputed;
 	public bool IsTimeOut { get { return isTimeout; } }
 
@@ -793,7 +822,7 @@ internal sealed partial class EmueraConsole : IDisposable
 		{
 			var remainingMs = inputReq.Timelimit - _genericTimerStopwatch.ElapsedMilliseconds;
 			PrintSingleLine(trsl.Remaining.Text + $"{remainingMs / 1000.0f:0.0}");
-			timeDisplayCount = 0;
+			lastDisplayedRemainingDs = remainingMs / 100;
 			inputed = false;
 		}
 	}
@@ -826,9 +855,12 @@ internal sealed partial class EmueraConsole : IDisposable
 		if (inputReq.DisplayTime)
 		{
 			var remainingMs = inputReq.Timelimit - _genericTimerStopwatch.ElapsedMilliseconds;
-			timeDisplayCount++;
-			if (timeDisplayCount%10 == 0 && !inputed)
+			var remainingDs = remainingMs / 100;
+			if (remainingDs != lastDisplayedRemainingDs && !inputed)
+			{
+				lastDisplayedRemainingDs = remainingDs;
 				window.Invoke(() => changeLastLine(trsl.Remaining.Text + $"{remainingMs / 1000.0f:0.0}"));
+			}
 		}
 	}
 
@@ -1568,6 +1600,94 @@ internal sealed partial class EmueraConsole : IDisposable
 		return window.Text;
 	}
 
+	private void RequestConsolePaint()
+	{
+		if (!Enabled || !window.IsHandleCreated)
+			return;
+		if (System.Threading.Interlocked.Exchange(ref pendingPaintInvalidation, 1) != 0)
+			return;
+
+		void invalidateAction()
+		{
+			if (!Enabled)
+			{
+				System.Threading.Interlocked.Exchange(ref pendingPaintInvalidation, 0);
+				return;
+			}
+			verticalScrollBarUpdate();
+			window.MainPicBox.Invalidate();
+		}
+
+		if (window.InvokeRequired)
+			window.BeginInvoke((MethodInvoker)invalidateAction);
+		else
+			invalidateAction();
+	}
+
+	internal void PumpPaintIfNeeded()
+	{
+		if (System.Threading.Volatile.Read(ref pendingPaintInvalidation) == 0)
+			return;
+		if (!Enabled || !window.IsHandleCreated)
+			return;
+		if (_frameDeltaTimer.ElapsedMilliseconds < msPerFrame)
+			return;
+		if (window.InvokeRequired)
+			return;
+
+		window.MainPicBox.Update();
+	}
+
+	private long CurrentInputRequestId => inputReq?.ID ?? -1;
+
+	private void ResetMoveMouseCache()
+	{
+		hasLastMoveMousePoint = false;
+	}
+
+	private bool CanReuseLastMoveMouseResult(Point point)
+	{
+		return hasLastMoveMousePoint
+			&& point == lastMoveMousePoint
+			&& lastMoveMouseScrollValue == window.ScrollBar.Value
+			&& lastMoveMouseLineNo == lineNo
+			&& lastMoveMouseGeneration == lastButtonGeneration
+			&& lastMoveMouseState == state
+			&& lastMoveMouseInputId == CurrentInputRequestId
+			&& !ConsoleEscapedParts.Changed;
+	}
+
+	private void CacheLastMoveMouseContext(Point point)
+	{
+		lastMoveMousePoint = point;
+		lastMoveMouseScrollValue = window.ScrollBar.Value;
+		lastMoveMouseLineNo = lineNo;
+		lastMoveMouseGeneration = lastButtonGeneration;
+		lastMoveMouseState = state;
+		lastMoveMouseInputId = CurrentInputRequestId;
+		hasLastMoveMousePoint = true;
+	}
+
+	private void EnsureEscapedPartsCache(int topLineNo, int bottomLineNo)
+	{
+		if (escapedParts == null)
+			escapedParts = [];
+		if (ConsoleEscapedParts.Changed || !ConsoleEscapedParts.TestedInRange(topLineNo, bottomLineNo, lastButtonGeneration))
+		{
+			ConsoleEscapedParts.GetPartsInRange(topLineNo, bottomLineNo, lastButtonGeneration, escapedParts);
+			if (escapedParts.Count == 0)
+			{
+				escapedDepthsAsc = [];
+				escapedDepthsDesc = [];
+			}
+			else
+			{
+				escapedDepthsAsc = escapedParts.Keys.OrderBy(depth => depth).ToArray();
+				escapedDepthsDesc = escapedDepthsAsc.Reverse().ToArray();
+			}
+		}
+	}
+
 	/// <summary>
 	/// 1818以前のRefreshStringsからselectingButton部分を抽出
 	/// ここでOnPaintを発行
@@ -1622,11 +1742,7 @@ internal sealed partial class EmueraConsole : IDisposable
 
 			_drawStopwatch.Restart();
 		}
-		window.Invoke(() =>
-		{
-			verticalScrollBarUpdate();
-			window.Refresh();//OnPaint発行
-		});
+		RequestConsolePaint();
 	}
 
 	#region EM_私家版_描画拡張
@@ -1659,6 +1775,8 @@ internal sealed partial class EmueraConsole : IDisposable
 		//デバッグ用。描画が超重い環境を想定1
 		//System.Threading.Thread.Sleep(100);
 
+		System.Threading.Interlocked.Exchange(ref pendingPaintInvalidation, 0);
+
 		//描画中にEmueraが閉じられると廃棄されたPictureBoxにアクセスしてしまったりするので
 		//OnPaintからgraphをもらった直後だから大丈夫だとは思うけど一応
 		if (!Enabled)
@@ -1690,11 +1808,8 @@ internal sealed partial class EmueraConsole : IDisposable
 
 			//1823 cbg追加
 			#region EM_私家版_描画拡張
-			if (escapedParts == null) escapedParts = [];
-			if (ConsoleEscapedParts.Changed || !ConsoleEscapedParts.TestedInRange(topLineNo, bottomLineNo, lastButtonGeneration))
-				ConsoleEscapedParts.GetPartsInRange(topLineNo, bottomLineNo, lastButtonGeneration, escapedParts);
-			var edepth = escapedParts.Keys.ToArray();
-			Array.Sort(edepth, (int a, int b) => -a.CompareTo(b));
+			EnsureEscapedPartsCache(topLineNo, bottomLineNo);
+			var edepth = escapedDepthsDesc;
 			int eidx = 0, cidx = 0;
 			int topPointY = pointY;
 			while (eidx < edepth.Length || cidx < cbgList.Count)
@@ -2214,6 +2329,9 @@ internal sealed partial class EmueraConsole : IDisposable
 		int curLineY = -1;
 		#endregion
 
+		if (CanReuseLastMoveMouseResult(point))
+			return false;
+
 		if (cbgButtonMap != null && cbgButtonMap.IsCreated)
 		{
 			//pointはクライアント左上基準の座標。
@@ -2239,6 +2357,7 @@ internal sealed partial class EmueraConsole : IDisposable
 				pointingString = null;
 				pointingStrings.Clear();
 				selectingButton = null;
+				CacheLastMoveMouseContext(point);
 				return ret;
 			}
 			else if (selectingCBGButtonInt >= 0)
@@ -2247,6 +2366,7 @@ internal sealed partial class EmueraConsole : IDisposable
 				pointingString = null;
 				pointingStrings.Clear();
 				selectingButton = null;
+				CacheLastMoveMouseContext(point);
 				return true;
 			}
 		}
@@ -2283,13 +2403,8 @@ internal sealed partial class EmueraConsole : IDisposable
 		int relPointY = pointY - window.MainPicBox.Height;
 		//下から上へ探索し発見次第打ち切り
 		#region EM_私家版_描画拡張
-		if (ConsoleEscapedParts.Changed || !ConsoleEscapedParts.TestedInRange(topLineNo, bottomLineNo, lastButtonGeneration))
-		{
-			if (escapedParts == null) escapedParts = [];
-			ConsoleEscapedParts.GetPartsInRange(topLineNo, bottomLineNo, lastButtonGeneration, escapedParts);
-		}
-		var edepth = escapedParts == null || escapedParts.Keys.Count == 0 ? dummy : escapedParts.Keys.ToArray();
-		Array.Sort(edepth);
+		EnsureEscapedPartsCache(topLineNo, bottomLineNo);
+		var edepth = escapedDepthsAsc.Length == 0 ? dummy : escapedDepthsAsc;
 		int eidx = 0;
 		bool zeroTested = false;
 		var bottomLineBase = window.MainPicBox.Height - Config.LineHeight;
@@ -2506,12 +2621,14 @@ internal sealed partial class EmueraConsole : IDisposable
 		if (pointingStrings.Count!= 0)
 			select = select;
 
+		CacheLastMoveMouseContext(point);
 		return needRefresh;
 	}
 
 
 	public void LeaveMouse()
 	{
+		ResetMoveMouseCache();
 		bool needRefresh = selectingButton != null || pointingString != null;
 		selectingButton = null;
 		pointingString = null;

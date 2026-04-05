@@ -60,7 +60,7 @@ internal sealed partial class EmueraConsole : IDisposable
 		lineNo = 0;
 		lastDrawnLineNo = -1;
 		verticalScrollBarUpdate();
-		window.Refresh();//OnPaint発行
+		RequestConsolePaint();
 	}
 
 

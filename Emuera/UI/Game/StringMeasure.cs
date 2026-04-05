@@ -1,5 +1,6 @@
-﻿using MinorShift.Emuera.Runtime.Config;
+using MinorShift.Emuera.Runtime.Config;
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -28,9 +29,21 @@ internal sealed class StringMeasure : IDisposable
 	readonly Size layoutSize;
 	readonly RectangleF layoutRect;
 	readonly float fontDisplaySize;
-
 	readonly Graphics graph;
 	readonly Bitmap bmp;
+	readonly Dictionary<MeasureKey, int> measureCache = [];
+	readonly Queue<MeasureKey> measureCacheOrder = [];
+
+	const int MeasureCacheLimit = 4096;
+	const int CachedStringLengthLimit = 256;
+
+	readonly record struct MeasureKey(
+		string Text,
+		string FontName,
+		float FontSize,
+		FontStyle FontStyle,
+		GraphicsUnit GraphicsUnit,
+		TextDrawingMode DrawingMode);
 
 	public int GetDisplayLength(ReadOnlySpan<char> chars, Font f)
 	{
@@ -49,33 +62,56 @@ internal sealed class StringMeasure : IDisposable
 	{
 		if (string.IsNullOrEmpty(s))
 			return 0;
+		if (textDrawingMode == TextDrawingMode.GRAPHICS && s.Contains('\t'))
+			s = s.Replace("\t", "        ");
+
+		if (s.Length <= CachedStringLengthLimit)
+		{
+			var key = new MeasureKey(s, font.Name, font.Size, font.Style, font.Unit, textDrawingMode);
+			if (measureCache.TryGetValue(key, out var cached))
+				return cached;
+
+			var measured = MeasureDisplayLengthCore(s, font);
+			AddMeasureCache(key, measured);
+			return measured;
+		}
+
+		return MeasureDisplayLengthCore(s, font);
+	}
+
+	private void AddMeasureCache(MeasureKey key, int value)
+	{
+		if (measureCache.ContainsKey(key))
+			return;
+		if (measureCache.Count >= MeasureCacheLimit && measureCacheOrder.Count > 0)
+		{
+			var oldest = measureCacheOrder.Dequeue();
+			measureCache.Remove(oldest);
+		}
+		measureCache[key] = value;
+		measureCacheOrder.Enqueue(key);
+	}
+
+	private int MeasureDisplayLengthCore(string s, Font font)
+	{
 		if (textDrawingMode == TextDrawingMode.GRAPHICS)
 		{
-			if (s.Contains('\t'))
-				s = s.Replace("\t", "        ");
 			ranges[0].Length = s.Length;
-			//CharacterRange[] ranges = new CharacterRange[] { new CharacterRange(0, s.Length) };
 			sf.SetMeasurableCharacterRanges(ranges);
 			Region[] regions = graph.MeasureCharacterRanges(s, font, layoutRect, sf);
 			RectangleF rectF = regions[0].GetBounds(graph);
-			//return (int)rectF.Width;//プロポーショナルでなくても数ピクセルずれる
 			return (int)((int)((rectF.Width - 1) / fontDisplaySize + 0.95f) * fontDisplaySize);
 		}
 		else if (textDrawingMode == TextDrawingMode.TEXTRENDERER)
 		{
 			Size size = TextRenderer.MeasureText(graph, s.AsSpan(), font, layoutSize, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
-			//Size size = TextRenderer.MeasureText(g, s, StaticConfig.Font);
 			return size.Width;
 		}
-		else// if (StaticConfig.TextDrawingMode == TextDrawingMode.WINAPI)
+		else
 		{
 			throw new Exception("WIN32APIモードはサポートされていません");
 		}
-		//来るわけがない
-		//else
-		//    throw new ExeEE("描画モード不明");
 	}
-
 
 	bool disposed;
 	public void Dispose()
@@ -83,6 +119,8 @@ internal sealed class StringMeasure : IDisposable
 		if (disposed)
 			return;
 		disposed = true;
+		measureCache.Clear();
+		measureCacheOrder.Clear();
 		graph.Dispose();
 		bmp.Dispose();
 		sf.Dispose();
