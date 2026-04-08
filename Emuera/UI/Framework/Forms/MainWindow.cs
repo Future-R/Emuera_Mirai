@@ -99,6 +99,10 @@ namespace MinorShift.Emuera.Forms
 
 			mouseMoveThrottleTimer.Interval = Config.FPS > 0 ? Math.Max(1, Math.Min(4, 1000 / Config.FPS)) : 4;
 			mouseMoveThrottleTimer.Tick += mouseMoveThrottleTimer_Tick;
+
+			gamepadPollTimer.Interval = GamepadPollIntervalMs;
+			gamepadPollTimer.Tick += gamepadPollTimer_Tick;
+			gamepadPollTimer.Start();
 		}
 		private ToolStripMenuItem[] macroMenuItems = new ToolStripMenuItem[KeyMacro.MaxFkey];
 		//private System.Diagnostics.FileVersionInfo emueraVer = System.Diagnostics.FileVersionInfo.GetVersionInfo(System.Reflection.Assembly.GetExecutingAssembly().Location);
@@ -108,8 +112,25 @@ namespace MinorShift.Emuera.Forms
 		public ToolTip ToolTip { get { return toolTipButton; } }
 		private EmueraConsole console;
 		private readonly Timer mouseMoveThrottleTimer = new();
+		private readonly Timer gamepadPollTimer = new();
 		private Point pendingMouseMoveLocation;
 		private bool hasPendingMouseMove;
+		private GamepadNavigationDirection? heldGamepadDirection;
+		private long nextGamepadDirectionRepeatAt;
+		private Keys? heldGamepadNumpadKey;
+		private long nextGamepadNumpadRepeatAt;
+		private bool lastGamepadAButtonPressed;
+		private bool lastGamepadBButtonPressed;
+		private bool lastGamepadYButtonPressed;
+		private bool lastGamepadXButtonPressed;
+		private bool lastGamepadMenuButtonPressed;
+		private bool lastGamepadLeftShoulderPressed;
+		private bool lastGamepadRightShoulderPressed;
+		private bool lastGamepadRightThumbPressed;
+
+		private const int GamepadPollIntervalMs = 16;
+		private const int GamepadRepeatInitialDelayMs = 300;
+		private const int GamepadRepeatIntervalMs = 110;
 
 		#region EM_私家版_Icon指定機能
 		public void SetupIcon(Icon icon)
@@ -605,6 +626,217 @@ namespace MinorShift.Emuera.Forms
 			if (console.MoveMouse(location))
 				console.RefreshStrings(true);
 		}
+		private void gamepadPollTimer_Tick(object? sender, EventArgs e)
+		{
+			pollGamepadInput();
+		}
+		private void pollGamepadInput()
+		{
+			if (console == null || console.IsInProcess || WindowState == FormWindowState.Minimized || !console.IsActive)
+			{
+				resetGamepadInputState();
+				return;
+			}
+			if (!XInputGamepad.TryGetState(out var state))
+			{
+				resetGamepadInputState();
+				return;
+			}
+
+			handleGamepadDirection(state.Direction);
+			handleGamepadNumpadKey(state.NumpadKey);
+
+			if (state.XPressed && !lastGamepadXButtonPressed)
+				handleGamepadSelectedButton();
+			if (state.APressed && !lastGamepadAButtonPressed)
+				handleGamepadConfirm();
+			if (state.BPressed && !lastGamepadBButtonPressed)
+				handleGamepadCancel();
+			if (state.YPressed && !lastGamepadYButtonPressed)
+				dispatchGamepadKey(Keys.Return);
+			if (state.MenuPressed && !lastGamepadMenuButtonPressed)
+				handleGamepadSettings();
+			if (state.LeftShoulderPressed && !lastGamepadLeftShoulderPressed)
+				handleGamepadPage("上一页", "◀");
+			if (state.RightShoulderPressed && !lastGamepadRightShoulderPressed)
+				handleGamepadPage("下一页", "▶");
+			if (state.RightThumbPressed && !lastGamepadRightThumbPressed)
+				dispatchGamepadKey(Keys.NumPad5);
+
+			lastGamepadAButtonPressed = state.APressed;
+			lastGamepadBButtonPressed = state.BPressed;
+			lastGamepadYButtonPressed = state.YPressed;
+			lastGamepadXButtonPressed = state.XPressed;
+			lastGamepadMenuButtonPressed = state.MenuPressed;
+			lastGamepadLeftShoulderPressed = state.LeftShoulderPressed;
+			lastGamepadRightShoulderPressed = state.RightShoulderPressed;
+			lastGamepadRightThumbPressed = state.RightThumbPressed;
+		}
+		private void handleGamepadDirection(GamepadNavigationDirection? direction)
+		{
+			if (direction == null)
+			{
+				heldGamepadDirection = null;
+				nextGamepadDirectionRepeatAt = 0;
+				return;
+			}
+
+			long now = Environment.TickCount64;
+			bool shouldMove = false;
+			if (heldGamepadDirection != direction)
+			{
+				heldGamepadDirection = direction;
+				nextGamepadDirectionRepeatAt = now + GamepadRepeatInitialDelayMs;
+				shouldMove = true;
+			}
+			else if (now >= nextGamepadDirectionRepeatAt)
+			{
+				nextGamepadDirectionRepeatAt = now + GamepadRepeatIntervalMs;
+				shouldMove = true;
+			}
+
+			if (!shouldMove)
+				return;
+			if (console.TryMoveGamepadSelection(direction.Value))
+				console.RefreshStrings(true);
+		}
+		private void handleGamepadNumpadKey(Keys? keyCode)
+		{
+			if (keyCode == null)
+			{
+				heldGamepadNumpadKey = null;
+				nextGamepadNumpadRepeatAt = 0;
+				return;
+			}
+
+			long now = Environment.TickCount64;
+			bool shouldPress = false;
+			if (heldGamepadNumpadKey != keyCode)
+			{
+				heldGamepadNumpadKey = keyCode;
+				nextGamepadNumpadRepeatAt = now + GamepadRepeatInitialDelayMs;
+				shouldPress = true;
+			}
+			else if (now >= nextGamepadNumpadRepeatAt)
+			{
+				nextGamepadNumpadRepeatAt = now + GamepadRepeatIntervalMs;
+				shouldPress = true;
+			}
+
+			if (shouldPress)
+				dispatchGamepadKey(keyCode.Value);
+		}
+		private void dispatchGamepadKey(Keys keyCode)
+		{
+			if (console == null || console.IsInProcess)
+				return;
+
+			KeyEventArgs e = new(keyCode);
+			richTextBox1_KeyDown(richTextBox1, e);
+			if (e.SuppressKeyPress)
+				return;
+			if (keyCode < Keys.NumPad0 || keyCode > Keys.NumPad9)
+				return;
+
+			int digitValue = (int)keyCode - (int)Keys.NumPad0;
+			richTextBox1.SelectedText = ((char)('0' + digitValue)).ToString();
+		}
+		private void handleGamepadConfirm()
+		{
+			if (console == null || console.IsInProcess)
+				return;
+
+			var button = console.FindLastVisibleGamepadButtonContaining("确认", "确定");
+			activateConsoleButton(button);
+		}
+		private void handleGamepadCancel()
+		{
+			if (console == null || console.IsInProcess)
+				return;
+
+			var button = console.FindLastVisibleGamepadButtonContaining("返回", "取消", "归返");
+			activateConsoleButton(button);
+		}
+		private void handleGamepadSelectedButton()
+		{
+			if (console == null || console.IsInProcess)
+				return;
+
+			activateConsoleButton(console.SelectingButton);
+		}
+		private void handleGamepadSettings()
+		{
+			if (console == null || console.IsInProcess)
+				return;
+
+			var button = console.FindLastVisibleGamepadButtonContaining("设置");
+			activateConsoleButton(button);
+		}
+		private void handleGamepadPage(params string[] keywords)
+		{
+			if (console == null || console.IsInProcess || keywords == null || keywords.Length == 0)
+				return;
+
+			ConsoleButtonString button = null;
+			foreach (var keyword in keywords)
+			{
+				button = console.FindLastVisibleGamepadButtonContaining(keyword);
+				if (button != null)
+					break;
+			}
+			activateConsoleButton(button);
+		}
+		private void activateConsoleButton(ConsoleButtonString button)
+		{
+			if (console == null || console.IsInProcess || button == null)
+				return;
+			if (console.SetGamepadSelection(button))
+				console.RefreshStrings(true);
+
+			string str = console.SelectedString;
+			if (str == null)
+				return;
+
+			bool isBacklog = vScrollBar.Value != vScrollBar.Maximum;
+			if (isBacklog)
+			{
+				vScrollBar.Value = vScrollBar.Maximum;
+				console.RefreshStrings(true);
+			}
+
+			if (console.IsWaintingInputWithMouse && !console.IsError)
+			{
+				Point activationPoint = console.GetGamepadActivationPoint(button);
+				GlobalStatic.Process.InputInteger(3, button.GetMappedColor(activationPoint.X, activationPoint.Y));
+				if (modifiersWhileWaintingInputWithMouse != null)
+					GlobalStatic.Process.InputInteger(2, (long)modifiersWhileWaintingInputWithMouse);
+				GlobalStatic.Process.InputString(1, str);
+				GlobalStatic.Process.InputInteger(1, 1);
+				console.PressEnterKey(false, str, true);
+				return;
+			}
+
+			changeTextbyMouse = console.IsWaintingOnePhrase;
+			richTextBox1.Text = str;
+			if (console.IsWaintingOnePhrase)
+				last_inputed = "";
+			PressEnterKey(false, true);
+		}
+		private void resetGamepadInputState()
+		{
+			heldGamepadDirection = null;
+			nextGamepadDirectionRepeatAt = 0;
+			heldGamepadNumpadKey = null;
+			nextGamepadNumpadRepeatAt = 0;
+			lastGamepadAButtonPressed = false;
+			lastGamepadBButtonPressed = false;
+			lastGamepadYButtonPressed = false;
+			lastGamepadXButtonPressed = false;
+			lastGamepadMenuButtonPressed = false;
+			lastGamepadLeftShoulderPressed = false;
+			lastGamepadRightShoulderPressed = false;
+			lastGamepadRightThumbPressed = false;
+		}
 		#region EE_AnchorのCB機能移植
 		private void mainPicBox_MouseClickCBCheck(object sender, MouseEventArgs e)
 		{
@@ -1073,6 +1305,7 @@ namespace MinorShift.Emuera.Forms
 		{
 			if (Config.UseKeyMacro)
 				KeyMacro.SaveMacro();
+			gamepadPollTimer.Stop();
 			if (console != null)
 			{
 				//ほっとしても勝手に閉じるが、その場合はDebugDialogのClosingイベントが発生しない

@@ -1713,6 +1713,9 @@ internal sealed partial class EmueraConsole : IDisposable
 			else if (selectingButton.Generation != lastButtonGeneration)
 				selectingButton = null;
 		}
+		ValidateGamepadSelectionState();
+		if (selectingButton == null && gamepadSelectionSource == GamepadSelectionSource.Gamepad && gamepadSelectingButton != null)
+			selectingButton = gamepadSelectingButton;
 		if (!force_Paint)
 		{//forceならば確実に再描画。
 		 //履歴表示中でなく、最終行を表示済みであり、選択中ボタンが変更されていないなら更新不要
@@ -2541,6 +2544,7 @@ internal sealed partial class EmueraConsole : IDisposable
 	end:
 		if (canSelect)
 			select = pointing;
+		select = ResolveSelectionAfterMouseMove(select, canSelect);
 		bool needRefresh = select != selectingButton || pointing != pointingString || pointingStrings.Count != prevPointingStringsLen;
 		pointingString = pointing;
 		selectingButton = select;
@@ -2625,8 +2629,10 @@ internal sealed partial class EmueraConsole : IDisposable
 	public void LeaveMouse()
 	{
 		ResetMoveMouseCache();
-		bool needRefresh = selectingButton != null || pointingString != null;
-		selectingButton = null;
+		var previousSelection = selectingButton;
+		var restoredSelection = RestoreGamepadSelectionAfterMouseLeave();
+		bool needRefresh = previousSelection != restoredSelection || pointingString != null;
+		selectingButton = restoredSelection;
 		pointingString = null;
 		pointingStrings.Clear();
 		if (needRefresh)
