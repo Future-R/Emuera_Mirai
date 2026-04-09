@@ -118,7 +118,7 @@ namespace MinorShift.Emuera.Forms
 		private GamepadNavigationDirection? heldGamepadDirection;
 		private long nextGamepadDirectionRepeatAt;
 		private Keys? heldGamepadNumpadKey;
-		private long nextGamepadNumpadRepeatAt;
+		private long nextGamepadNumpadAllowedAt;
 		private bool lastGamepadAButtonPressed;
 		private bool lastGamepadBButtonPressed;
 		private bool lastGamepadYButtonPressed;
@@ -131,6 +131,7 @@ namespace MinorShift.Emuera.Forms
 		private const int GamepadPollIntervalMs = 16;
 		private const int GamepadRepeatInitialDelayMs = 300;
 		private const int GamepadRepeatIntervalMs = 110;
+		private const int GamepadRightStickCooldownMs = 150;
 
 		#region EM_私家版_Icon指定機能
 		public void SetupIcon(Icon icon)
@@ -657,9 +658,9 @@ namespace MinorShift.Emuera.Forms
 			if (state.MenuPressed && !lastGamepadMenuButtonPressed)
 				handleGamepadSettings();
 			if (state.LeftShoulderPressed && !lastGamepadLeftShoulderPressed)
-				handleGamepadPage("上一页", "◀");
+				handleGamepadPage("上一页", "上条", "◀");
 			if (state.RightShoulderPressed && !lastGamepadRightShoulderPressed)
-				handleGamepadPage("下一页", "▶");
+				handleGamepadPage("下一页", "下条", "▶");
 			if (state.RightThumbPressed && !lastGamepadRightThumbPressed)
 				dispatchGamepadKey(Keys.NumPad5);
 
@@ -705,26 +706,16 @@ namespace MinorShift.Emuera.Forms
 			if (keyCode == null)
 			{
 				heldGamepadNumpadKey = null;
-				nextGamepadNumpadRepeatAt = 0;
 				return;
 			}
 
 			long now = Environment.TickCount64;
-			bool shouldPress = false;
-			if (heldGamepadNumpadKey != keyCode)
-			{
-				heldGamepadNumpadKey = keyCode;
-				nextGamepadNumpadRepeatAt = now + GamepadRepeatInitialDelayMs;
-				shouldPress = true;
-			}
-			else if (now >= nextGamepadNumpadRepeatAt)
-			{
-				nextGamepadNumpadRepeatAt = now + GamepadRepeatIntervalMs;
-				shouldPress = true;
-			}
+			if (now < nextGamepadNumpadAllowedAt)
+				return;
 
-			if (shouldPress)
-				dispatchGamepadKey(keyCode.Value);
+			heldGamepadNumpadKey = keyCode;
+			nextGamepadNumpadAllowedAt = now + GamepadRightStickCooldownMs;
+			dispatchGamepadKey(keyCode.Value);
 		}
 		private void dispatchGamepadKey(Keys keyCode)
 		{
@@ -754,7 +745,7 @@ namespace MinorShift.Emuera.Forms
 			if (console == null || console.IsInProcess)
 				return;
 
-			var button = console.FindLastVisibleGamepadButtonContaining("返回", "取消", "归返");
+			var button = console.FindLastVisibleGamepadButtonContaining("返回", "取消", "结束", "关闭", "归返");
 			activateConsoleButton(button);
 		}
 		private void handleGamepadSelectedButton()
@@ -769,7 +760,7 @@ namespace MinorShift.Emuera.Forms
 			if (console == null || console.IsInProcess)
 				return;
 
-			var button = console.FindLastVisibleGamepadButtonContaining("设置");
+			var button = console.FindLastVisibleGamepadButtonContaining("设置", "设  置", "设定");
 			activateConsoleButton(button);
 		}
 		private void handleGamepadPage(params string[] keywords)
@@ -827,7 +818,7 @@ namespace MinorShift.Emuera.Forms
 			heldGamepadDirection = null;
 			nextGamepadDirectionRepeatAt = 0;
 			heldGamepadNumpadKey = null;
-			nextGamepadNumpadRepeatAt = 0;
+			nextGamepadNumpadAllowedAt = 0;
 			lastGamepadAButtonPressed = false;
 			lastGamepadBButtonPressed = false;
 			lastGamepadYButtonPressed = false;

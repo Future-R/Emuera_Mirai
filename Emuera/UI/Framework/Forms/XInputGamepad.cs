@@ -60,7 +60,8 @@ internal static class XInputGamepad
 	private const ushort XInputGamepadX = 0x4000;
 	private const ushort XInputGamepadY = 0x8000;
 	private const int LeftThumbDeadzone = 12000;
-	private const int RightThumbDeadzone = 12000;
+	private const double RightThumbDeadzone = 0.15;
+	private const double ThumbAxisScale = 32768.0;
 
 	private static readonly (nint Handle, XInputGetStateDelegate GetState) Api = LoadApi();
 
@@ -133,9 +134,10 @@ internal static class XInputGamepad
 
 	private static Keys? GetRightStickNumpadKey(short thumbRX, short thumbRY)
 	{
-		int absX = Math.Abs((int)thumbRX);
-		int absY = Math.Abs((int)thumbRY);
-		if (absX < RightThumbDeadzone && absY < RightThumbDeadzone)
+		double normalizedX = thumbRX / ThumbAxisScale;
+		double normalizedY = thumbRY / ThumbAxisScale;
+		double magnitudeSquared = normalizedX * normalizedX + normalizedY * normalizedY;
+		if (magnitudeSquared < RightThumbDeadzone * RightThumbDeadzone)
 			return null;
 
 		double angle = Math.Atan2(thumbRY, thumbRX) * 180.0 / Math.PI;
