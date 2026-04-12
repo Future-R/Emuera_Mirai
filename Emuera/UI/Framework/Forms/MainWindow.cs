@@ -737,7 +737,7 @@ namespace MinorShift.Emuera.Forms
 			if (console == null || console.IsInProcess)
 				return;
 
-			var button = console.FindLastVisibleGamepadButtonContaining("确认", "确定");
+			var button = console.FindLastVisibleGamepadButtonContaining("确认", "确定", "调合", "选定", "是");
 			activateConsoleButton(button);
 		}
 		private void handleGamepadCancel()
@@ -745,7 +745,7 @@ namespace MinorShift.Emuera.Forms
 			if (console == null || console.IsInProcess)
 				return;
 
-			var button = console.FindLastVisibleGamepadButtonContaining("返回", "取消", "结束", "关闭", "归返");
+			var button = console.FindLastVisibleGamepadButtonContaining("返回", "取消", "退出", "结束", "关闭", "归返", "否");
 			activateConsoleButton(button);
 		}
 		private void handleGamepadSelectedButton()
