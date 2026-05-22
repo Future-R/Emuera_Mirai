@@ -2460,8 +2460,12 @@ internal sealed partial class EmueraConsole : IDisposable
 				zeroTested = true;
 				int visibleOffsetFromBottom = (window.MainPicBox.Height - 1 - pointY) / Config.LineHeight;
 				int candidateLineNo = bottomLineNo - visibleOffsetFromBottom;
-				if (candidateLineNo >= topLineNo && candidateLineNo <= bottomLineNo)
-					TestRegularLineHit(candidateLineNo, pointX, pointY, bottomLineNo, canSelect, ref pointing, ref firstPointngSelected, ref curLineY);
+				for (int i = candidateLineNo; i >= topLineNo; i--)
+				{
+					TestRegularLineHit(i, pointX, pointY, bottomLineNo, canSelect, ref pointing, ref firstPointngSelected, ref curLineY);
+					if (firstPointngSelected)
+						break;
+				}
 			}
 			if (eidx < edepth.Length && edepth[eidx] == depth)
 			{
