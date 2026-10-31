@@ -103,11 +103,17 @@ namespace MinorShift.Emuera.Forms
 			gamepadPollTimer.Interval = GamepadPollIntervalMs;
 			gamepadPollTimer.Tick += gamepadPollTimer_Tick;
 			gamepadPollTimer.Start();
+
+			if (!string.IsNullOrEmpty(Program.AiBridgeDir))
+				aiBridge = new AIBridge(this, Program.AiBridgeDir);
 		}
+
+		AIBridge aiBridge;
 		private ToolStripMenuItem[] macroMenuItems = new ToolStripMenuItem[KeyMacro.MaxFkey];
 		//private System.Diagnostics.FileVersionInfo emueraVer = System.Diagnostics.FileVersionInfo.GetVersionInfo(System.Reflection.Assembly.GetExecutingAssembly().Location);
 		public PictureBox MainPicBox { get { return mainPicBox; } }
 		public VScrollBar ScrollBar { get { return vScrollBar; } }
+		public EmueraConsole Console { get { return console; } }
 		public RichTextBox TextBox { get { return richTextBox1; } }
 		public ToolTip ToolTip { get { return toolTipButton; } }
 		private EmueraConsole console;
@@ -515,6 +521,7 @@ namespace MinorShift.Emuera.Forms
 
 		private async void Init(object sender, EventArgs e)
 		{
+			aiBridge?.Start();
 			await console.Initialize();
 		}
 

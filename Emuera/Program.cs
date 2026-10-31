@@ -72,6 +72,14 @@ static partial class Program
 		debugModeOption.AddAlias("-DEBUG");
 		rootCommand.AddOption(debugModeOption);
 
+		var aiBridgeOption = new Option<string>(
+			name: "--AiBridge",
+			description: "AI自動操作用のファイル制御ディレクトリを有効化"
+		);
+		aiBridgeOption.AddAlias("-aibridge");
+		aiBridgeOption.AddAlias("-AIBRIDGE");
+		rootCommand.AddOption(aiBridgeOption);
+
 		var genLangOption = new Option<bool>(
 			name: "-GenLang",
 			description: "言語ファイルテンプレ生成"
@@ -107,6 +115,21 @@ static partial class Program
 
 		var debugMode = result.GetValueForOption(debugModeOption);
 		DebugMode = debugMode;
+
+		AiBridgeDir = result.GetValueForOption(aiBridgeOption);
+		if (!string.IsNullOrWhiteSpace(AiBridgeDir))
+		{
+			try
+			{
+				AiBridgeDir = Path.GetFullPath(AiBridgeDir);
+				Directory.CreateDirectory(AiBridgeDir);
+			}
+			catch (Exception ex)
+			{
+				AiBridgeDir = null;
+				Console.Error.WriteLine("AiBridge init failed: " + ex.Message);
+			}
+		}
 
 		var genLang = result.GetValueForOption(genLangOption);
 		if (genLang)
@@ -396,6 +419,11 @@ static partial class Program
 	//public static bool debugMode = false;
 	//public static bool DebugMode { get { return debugMode; } }
 	public static bool DebugMode { get; private set; }
+
+	/// <summary>
+	/// AI自動操作ブリッジの作業ディレクトリ。null なら無効。
+	/// </summary>
+	public static string AiBridgeDir { get; private set; }
 
 	static Program()
 	{
