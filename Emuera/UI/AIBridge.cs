@@ -1,5 +1,6 @@
 using MinorShift.Emuera.Forms;
 using MinorShift.Emuera.GameProc;
+using MinorShift.Emuera.GameView;
 using MinorShift.Emuera.Runtime.Config;
 using MinorShift.Emuera.Runtime.Script.Parser;
 using MinorShift.Emuera.Runtime.Script.Statements.Expression;
@@ -25,6 +26,7 @@ namespace MinorShift.Emuera.UI;
 /// 命令一览（首词为命令，其余为参数）：
 ///   state              返回运行状态
 ///   text [n]           导出最后 n 行显示文本（默认 200）
+///   textc [n]          同 text，但每行返回带颜色的分段 [{t,c}]（c 为 #RRGGBB）
 ///   buttons            导出所有可点击按钮
 ///   input &lt;文本&gt;     写入输入框并回车
 ///   enter              回车（空输入）
@@ -133,6 +135,17 @@ internal sealed class AIBridge
 				res["lines"] = DumpLines(n);
 				break;
 			}
+			case "textc":
+			{
+				// 文字色つき版。lines:[[{t:文本,c:"#RRGGBB"},...],...]
+				// 連続する同色ノードはまとめてあるので、色の切り替わりだけ見ればよい。
+				var n = 200;
+				if (int.TryParse(arg.Trim(), out var parsed) && parsed > 0)
+					n = parsed;
+				res["lines"] = DumpLinesColored(n);
+				res["defaultColor"] = Hex(Config.ForeColor);
+				break;
+			}
 			case "buttons":
 				res["buttons"] = DumpButtons();
 				break;
@@ -230,6 +243,46 @@ internal sealed class AIBridge
 		return sb.ToString().TrimEnd();
 	}
 
+	static string Hex(Color c) => "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2");
+
+	/// <summary>
+	/// 文字色つきで表示行を書き出す。
+	/// 1 行 = セグメント配列。隣接する同色セグメントは結合する。
+	/// </summary>
+	List<List<Dictionary<string, object>>> DumpLinesColored(int maxLines)
+	{
+		var list = win.Console.DisplayLineList;
+		var from = Math.Max(0, list.Count - maxLines);
+		var rows = new List<List<Dictionary<string, object>>>(list.Count - from);
+		for (var i = from; i < list.Count; i++)
+		{
+			var segs = new List<Dictionary<string, object>>();
+			foreach (var button in list[i].Buttons)
+			{
+				foreach (var node in button.StrArray)
+				{
+					var text = node.Text;
+					if (string.IsNullOrEmpty(text))
+						continue;
+					var color = node is MinorShift.Emuera.UI.Game.AConsoleColoredPart cp ? Hex(cp.ColorValue) : Hex(Config.ForeColor);
+					if (segs.Count > 0 && (string)segs[^1]["c"] == color)
+						segs[^1]["t"] = (string)segs[^1]["t"] + text;
+					else
+						segs.Add(new Dictionary<string, object> { ["t"] = text, ["c"] = color });
+				}
+			}
+			if (segs.Count > 0)
+			{
+				var last = segs[^1];
+				last["t"] = ((string)last["t"]).TrimEnd();
+				if ((string)last["t"] == "")
+					segs.RemoveAt(segs.Count - 1);
+			}
+			rows.Add(segs);
+		}
+		return rows;
+	}
+
 	List<Dictionary<string, object>> DumpButtons()
 	{
 		var list = win.Console.DisplayLineList;
@@ -250,6 +303,7 @@ internal sealed class AIBridge
 					["n"] = index++,
 					["input"] = button.Inputs ?? "",
 					["text"] = ButtonText(button),
+					["color"] = ButtonColor(button),
 					["line"] = i,
 				});
 			}
@@ -263,6 +317,14 @@ internal sealed class AIBridge
 		foreach (var node in button.StrArray)
 			sb.Append(node.Text);
 		return sb.ToString().Trim();
+	}
+
+	static string ButtonColor(ConsoleButtonString button)
+	{
+		foreach (var node in button.StrArray)
+			if (node is MinorShift.Emuera.UI.Game.AConsoleColoredPart cp)
+				return Hex(cp.ColorValue);
+		return Hex(Config.ForeColor);
 	}
 
 	string DoInput(string text)

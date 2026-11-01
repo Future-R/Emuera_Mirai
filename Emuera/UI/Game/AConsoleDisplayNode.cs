@@ -59,4 +59,8 @@ abstract class AConsoleColoredPart : AConsoleDisplayNode
 	protected Color Color { get; set; }
 	protected Color ButtonColor { get; set; }
 	protected bool colorChanged;
+
+	// AIBridge 用の読み取り口（文字色を外部へエクスポートするため）
+	public Color ColorValue => Color;
+	public bool IsColorChanged => colorChanged;
 }
